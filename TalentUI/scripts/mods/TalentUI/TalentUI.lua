@@ -1,6 +1,6 @@
 local mod = get_mod("TalentUI")
 
-mod.version = "1.2.1"
+mod.version = "1.4.0"
 
 local TalentUIConstants = mod:io_dofile("TalentUI/scripts/mods/TalentUI/TalentUI_constants")
 local TALENT_FRAME_PATH = TalentUIConstants.TALENT_FRAME_PATH
