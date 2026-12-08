@@ -157,7 +157,8 @@ local function get_active_buff_names(ability)
 		buff_names[buff_to_add] = true
 	end
 
-	local pause_cooldown_settings = ability.pause_cooldown_settings
+	-- 1.14.0 renamed the ability's pause_cooldown_settings to pause_resource_regen_settings
+	local pause_cooldown_settings = ability.pause_resource_regen_settings or ability.pause_cooldown_settings
 	local duration_tracking_buff = pause_cooldown_settings and pause_cooldown_settings.duration_tracking_buff
 
 	if type(duration_tracking_buff) == "table" then
@@ -450,24 +451,36 @@ local function get_charge_time_remaining(ability_extension, ability_type)
 		return nil
 	end
 
-	local missing_resource = ability_extension:missing_ability_resource_until_next_charge(ability_type)
-
-	if not missing_resource or missing_resource <= 0 or ability_extension:is_ability_resource_regen_paused(ability_type) then
-		return nil
-	end
-
 	local ability = ability_extension:ability_is_equipped(ability_type)
 
 	if not ability then
 		return nil
 	end
 
-	local regen_per_second = (ability.resource_regen_per_second or 0) + ability_extension:max_ability_resource(ability_type) * (ability.resource_regen_percent_per_second or 0)
-	local resource_cost_per_second = ability_extension:get_ability_resource_cost_per_second(ability_type)
+	local resource_type = ability_type
+	local missing_resource
+
+	-- 1.14.0 abilities that pay their cost from a shared pool (the Dauntless' Faith) are ready once the pool holds that
+	-- cost, which is how vanilla's _shared_resource_cost_progress fills their icon, so count down to the cost rather than
+	-- to a full pool. The pool regenerates at the speed its own slot's ability sets.
+	if ability.show_ability_resource_bar and ability.usage_cost_type == "resource" then
+		resource_type = ability_extension:get_target_ability_resource_pool(ability_type)
+		missing_resource = ability_extension:get_ability_resource_cost_per_use(ability_type) - ability_extension:remaining_ability_resource(resource_type)
+		ability = ability_extension:ability_is_equipped(resource_type)
+	else
+		missing_resource = ability_extension:missing_ability_resource_until_next_charge(ability_type)
+	end
+
+	if not missing_resource or missing_resource <= 0 or ability_extension:is_ability_resource_regen_paused(resource_type) then
+		return nil
+	end
+
+	local regen_per_second = (ability.resource_regen_per_second or 0) + ability_extension:max_ability_resource(resource_type) * (ability.resource_regen_percent_per_second or 0)
+	local resource_cost_per_second = ability_extension:get_ability_resource_cost_per_second(resource_type)
 
 	-- an active ability draining its own resource, like the Skitarius' Precision Stance, is spending its charge rather
 	-- than recharging it, so there is nothing to count down, just as while regen is paused
-	if resource_cost_per_second > 0 and ability_extension:is_ability_active(ability_type) then
+	if resource_cost_per_second > 0 and ability_extension:is_ability_active(resource_type) then
 		return nil
 	end
 
@@ -538,6 +551,11 @@ mod:hook_safe("HudElementPlayerAbility", "update", function(self)
 		return
 	end
 
+	-- 1.14.0 placeholder slots (Dauntless without a chosen ability) skip vanilla's update, so their progress is never set
+	if self._is_empty then
+		return
+	end
+
 	if not show_local_ability_cooldown then
 		-- hides what was shown when the setting was turned off
 		if text_widget.visible then
@@ -569,8 +587,11 @@ mod:hook_safe("HudElementPlayerAbility", "update", function(self)
 	local is_active = false
 	local has_active_buff = false
 
-	if ability_extension and ability_extension:ability_is_equipped(ability_type) then
-		has_active_buff = has_duration_tracking_buff(buff_extension, ability_extension:ability_pause_cooldown_settings(ability_type))
+	local ability = ability_extension and ability_extension:ability_is_equipped(ability_type)
+
+	if ability then
+		-- 1.14.0 renamed the ability's pause_cooldown_settings to pause_resource_regen_settings
+		has_active_buff = has_duration_tracking_buff(buff_extension, ability.pause_resource_regen_settings or ability.pause_cooldown_settings)
 
 		if show_local_ability_active then
 			local active_time_remaining, active_duration = get_active_time_remaining(self, ability_extension, ability_type)

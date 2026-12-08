@@ -170,6 +170,29 @@ end
 local function get_regen_progress(ability_extension, ability_type)
 	local ability = ability_extension:ability_is_equipped(ability_type)
 
+	-- 1.14.0 abilities that pay their cost from a shared pool (the Dauntless' Faith) fill as the pool over that cost, like
+	-- vanilla's _shared_resource_cost_progress. The teammate copy can't read the cost, so it comes from the synced time
+	-- base regen takes to earn it (max_regen_time_for_ability_charge is cost / base regen), which includes cost modifiers.
+	-- The time format's (1 - progress) * max regen time then counts down to the cost as well.
+	if ability and ability.show_ability_resource_bar and ability.usage_cost_type == "resource" then
+		local resource_pool = ability_extension:get_target_ability_resource_pool(ability_type)
+		local max_resource = ability_extension:max_ability_resource(resource_pool)
+		local cost = (ability_extension:max_regen_time_for_ability_charge(ability_type) or 0) * ((ability.resource_regen_per_second or 0) + max_resource * (ability.resource_regen_percent_per_second or 0))
+
+		-- values that aren't synced yet keep the vanilla value
+		if cost > 0 and max_resource > 0 then
+			local remaining_resource = ability_extension:remaining_ability_resource(resource_pool)
+
+			-- cost modifiers only lower the cost, so a full pool pays it. This also keeps the synced time's rounding from
+			-- leaving an ability that costs the whole pool (Banner) a hair short of ready
+			if remaining_resource >= max_resource then
+				return 1
+			end
+
+			return math_clamp(remaining_resource / cost, 0, 1)
+		end
+	end
+
 	-- charges-only blitzes (grenades) and abilities without their own charge-based pool keep the vanilla value
 	if not ability or ability.only_uses_charges or ability.resource_pool_override or (ability.usage_cost_type or "charges") ~= "charges" then
 		return ability_extension:get_ability_resource_regen_progress(ability_type)
