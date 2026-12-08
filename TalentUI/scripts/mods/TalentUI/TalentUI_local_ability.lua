@@ -109,6 +109,8 @@ local ACTIVE_BUFFS_BY_ABILITY = {
 		"veteran_combat_ability_stance_master_increased_duration",
 	},
 	veteran_combat_ability_stealth = { "veteran_invisibility" },
+	-- Prayer's own effect. Holy and Empowering Prayer add longer buffs of their own, which are the talents' effects.
+	dauntless_prayer = { "dauntless_prayer" },
 }
 
 local function get_player_extension(self, system_name)
@@ -194,13 +196,20 @@ local function find_active_buff(self)
 	end
 
 	local buff_names = self._talentui_active_buff_names
+	local player_unit = self._data.player.player_unit
 	local buffs = buff_extension:buffs()
 
 	for i = 1, #buffs do
 		local buff = buffs[i]
 
 		if buff_names[buff:template_name()] then
-			return buff
+			-- An ally's Prayer adds the same buff to the player, owned by the ally. The player's own buffs have no owner or
+			-- the player.
+			local owner_unit = buff:owner_unit()
+
+			if not owner_unit or owner_unit == player_unit then
+				return buff
+			end
 		end
 	end
 
@@ -293,6 +302,10 @@ end
 local drone_lifetimes = {}
 local stimm_field_lifetimes = {}
 
+-- The local player's Dauntless banners, tracked the same way. The server starts a banner's lifetime when it confirms the
+-- placement, which every client learns of as well.
+local banner_lifetimes = {}
+
 local function get_local_player_owner_unit(unit)
 	local owner = Managers.state.player_unit_spawn:owner(unit)
 
@@ -331,6 +344,10 @@ end
 
 local function get_stimm_field_time_remaining(_self, t)
 	return get_tracked_time_remaining(stimm_field_lifetimes, t)
+end
+
+local function get_banner_time_remaining(_self, t)
+	return get_tracked_time_remaining(banner_lifetimes, t)
 end
 
 local function is_active_timer_enabled()
@@ -382,7 +399,56 @@ mod:hook_safe(StimmFieldCrateUnitTemplate, "local_unit_spawned", track_stimm_fie
 -- As a client
 mod:hook_safe(StimmFieldCrateUnitTemplate, "husk_init", track_stimm_field)
 
--- Combat abilities whose effect is no buff on the player
+local function track_banner(unit)
+	-- a banner already tracked keeps its clock, should the confirmation arrive again
+	if not is_active_timer_enabled() or banner_lifetimes[unit] then
+		return
+	end
+
+	local owner_unit = get_local_player_owner_unit(unit)
+
+	-- the banner unit template marks its units, with false on clients so the game's own banner checks skip them there
+	if not owner_unit or Unit.get_data(unit, "is_dauntless_banner") == nil then
+		return
+	end
+
+	local banner_settings = TalentSettings.dauntless.abilities.banner
+	local talent_extension = ScriptUnit.has_extension(owner_unit, "talent_system")
+
+	-- Banner Network keeps the banners already standing and gives each of them more time
+	-- (ActionPlacePredictedUnit._restore_timer_on_units)
+	if talent_extension and talent_extension:has_special_rule("dauntless_banner_network") then
+		local life_time_restored = banner_settings.network_life_time_restored
+
+		for banner_unit, lifetime in pairs(banner_lifetimes) do
+			if banner_unit ~= unit then
+				lifetime.end_t = lifetime.end_t + life_time_restored
+				lifetime.duration = lifetime.duration + life_time_restored
+			end
+		end
+	end
+
+	local life_time = banner_settings.unit_settings.life_time
+
+	banner_lifetimes[unit] = {
+		end_t = FixedFrame.get_latest_fixed_time() + life_time,
+		duration = life_time,
+	}
+end
+
+-- As the server, which starts the banner's lifetime job here
+mod:hook_safe("PredictedUnitExtension", "server_consumed", function(self)
+	track_banner(self._unit)
+end)
+
+-- As a client, when the server's confirmation of the placement arrives
+mod:hook_safe("PredictedUnitExtension", "resolve_transform", function(self)
+	track_banner(self._unit)
+end)
+
+-- Combat abilities whose effect is no buff on the player. The Dauntless' drone is left out on purpose: its lifetime
+-- stands still while enemies are near and its pulses can end it early, all on the server, so a client can't tell when it
+-- ends.
 local ACTIVE_TIME_FUNCS = {
 	zealot_relic = get_chorus_time_remaining,
 	psyker_force_field = get_telekine_shield_time_remaining,
@@ -390,6 +456,7 @@ local ACTIVE_TIME_FUNCS = {
 	psyker_force_field_dome = get_telekine_shield_time_remaining,
 	adamant_area_buff_drone = get_drone_time_remaining,
 	broker_ability_stimm_field = get_stimm_field_time_remaining,
+	dauntless_banner = get_banner_time_remaining,
 }
 
 -- How the equipped ability's active time is read. It is cached on the element, which the ability handler recreates
