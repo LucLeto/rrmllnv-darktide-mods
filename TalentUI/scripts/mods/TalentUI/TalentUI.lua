@@ -3,6 +3,7 @@ local mod = get_mod("TalentUI")
 mod.version = "1.2.1"
 
 local TalentUIConstants = mod:io_dofile("TalentUI/scripts/mods/TalentUI/TalentUI_constants")
+local TALENT_FRAME_PATH = TalentUIConstants.TALENT_FRAME_PATH
 local TALENT_ABILITY_METADATA = TalentUIConstants.TALENT_ABILITY_METADATA
 local WEAPON_SLOTS = TalentUIConstants.WEAPON_SLOTS
 
@@ -84,8 +85,8 @@ mod:hook_require(TEAM_HUD_DEF_PATH, function(instance)
 					vertical_alignment = "top",
 					scale_to_material = true,
 					material_values = {
-						frame = "content/ui/textures/frames/talents/" .. ability_type.frame,
-						icon_mask = "content/ui/textures/frames/talents/" .. ability_type.mask,
+						frame = TALENT_FRAME_PATH .. ability_type.frame,
+						icon_mask = TALENT_FRAME_PATH .. ability_type.mask,
 						icon = nil,
 						gradient_map = nil,
 						intensity = 0,

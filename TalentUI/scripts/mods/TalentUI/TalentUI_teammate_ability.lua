@@ -18,6 +18,7 @@ end
 local UIHudSettings = require("scripts/settings/ui/ui_hud_settings")
 local HudElementPlayerAbilitySettings = require("scripts/ui/hud/elements/player_ability/hud_element_player_ability_settings")
 local FixedFrame = require("scripts/utilities/fixed_frame")
+local TalentBuilderViewSettings = require("scripts/ui/views/talent_builder_view/talent_builder_view_settings")
 
 local TalentUISettings = mod:io_dofile("TalentUI/scripts/mods/TalentUI/TalentUI_settings")
 
@@ -131,6 +132,12 @@ local function get_player_ability_by_type(player, extensions, ability_info, play
 	
 	if not ability_settings then
 		-- empty slot entry from ability extension; skip (avoids errors after loadout sync changes)
+		return nil
+	end
+
+	-- 1.14.0 placeholder abilities (a Dauntless without a chosen Act of Faith), which vanilla shows as an empty slot and
+	-- the tactical overlay hides
+	if ability_settings.show_empty_in_ability_hud then
 		return nil
 	end
 	
@@ -299,18 +306,34 @@ end
 
 local NUM_ABILITY_TYPES = #TALENT_ABILITY_METADATA
 
--- Widget names and gradient maps are constant per ability, so build them once instead of every frame
+-- Widget names, frames, masks and gradient maps are constant per ability, so build them once instead of every frame
 local ABILITY_ICON_WIDGET_NAMES = {}
 local ABILITY_TEXT_WIDGET_NAMES = {}
 local ABILITY_GRADIENT_MAPS = {}
+local ABILITY_FRAMES = {}
+local ABILITY_ICON_MASKS = {}
+local ABILITY_CHOICE_SLOTS = {}
+
+local TALENT_FRAME_PATH = mod.TALENT_FRAME_PATH
 
 for i = 1, NUM_ABILITY_TYPES do
 	local ability_info = TALENT_ABILITY_METADATA[i]
-	
-	ABILITY_ICON_WIDGET_NAMES[i] = "talent_ui_all_" .. ability_info.id .. "_icon"
-	ABILITY_TEXT_WIDGET_NAMES[i] = "talent_ui_all_" .. ability_info.id .. "_text"
-	ABILITY_GRADIENT_MAPS[i] = get_ability_gradient_map(ability_info.id)
+	local ability_id = ability_info.id
+
+	ABILITY_ICON_WIDGET_NAMES[i] = "talent_ui_all_" .. ability_id .. "_icon"
+	ABILITY_TEXT_WIDGET_NAMES[i] = "talent_ui_all_" .. ability_id .. "_text"
+	ABILITY_GRADIENT_MAPS[i] = get_ability_gradient_map(ability_id)
+	ABILITY_FRAMES[i] = TALENT_FRAME_PATH .. ability_info.frame
+	ABILITY_ICON_MASKS[i] = TALENT_FRAME_PATH .. ability_info.mask
+	ABILITY_CHOICE_SLOTS[i] = ability_id == "ability" or ability_id == "blitz"
 end
+
+-- 1.14.0 The Dauntless' combat ability and blitz are both Acts of Faith, which the talent tree draws as ability_choice
+-- nodes. The tactical overlay (HudElementTacticalOverlay) draws them the same way, so the textures are loaded in missions.
+local ability_choice_node_settings = TalentBuilderViewSettings.settings_by_node_type.ability_choice
+local ABILITY_CHOICE_FRAME = ability_choice_node_settings.frame
+local ABILITY_CHOICE_ICON_MASK = ability_choice_node_settings.icon_mask
+local ABILITY_CHOICE_GRADIENT_MAP = ability_choice_node_settings.gradient_map
 
 -- Returns intensity, saturation for the ability's current state
 local function get_ability_material_settings(ability_id, on_cooldown, uses_charges, has_charges_left, max_charges)
@@ -506,7 +529,12 @@ local function update_teammate_all_abilities(self, player, dt)
 	
 	local widgets_by_name = self._widgets_by_name
 	local icon_size = teammate_ability_icon_size
-	
+
+	-- the tactical overlay's own check for drawing the combat ability and blitz as Acts of Faith
+	local profile = player:profile()
+	local archetype = profile and profile.archetype
+	local has_acts_of_faith = archetype and archetype.name == "dauntless"
+
 	for i = 1, NUM_ABILITY_TYPES do
 		-- if self._show_as_dead or self._dead or self._hogtied then
 		-- 	hide_all_ability_widgets(self)
@@ -586,10 +614,26 @@ local function update_teammate_all_abilities(self, player, dt)
 				icon_style = icon_style and icon_style.icon
 				local material_values = icon_style and icon_style.material_values
 				
-				local gradient_map = ABILITY_GRADIENT_MAPS[i]
-				if gradient_map and material_values and material_values.gradient_map ~= gradient_map then
-					material_values.gradient_map = gradient_map
-					icon_widget.dirty = true
+				local frame, icon_mask, gradient_map
+
+				if has_acts_of_faith and ABILITY_CHOICE_SLOTS[i] then
+					frame, icon_mask, gradient_map = ABILITY_CHOICE_FRAME, ABILITY_CHOICE_ICON_MASK, ABILITY_CHOICE_GRADIENT_MAP
+				else
+					frame, icon_mask, gradient_map = ABILITY_FRAMES[i], ABILITY_ICON_MASKS[i], ABILITY_GRADIENT_MAPS[i]
+				end
+
+				if material_values then
+					if gradient_map and material_values.gradient_map ~= gradient_map then
+						material_values.gradient_map = gradient_map
+						icon_widget.dirty = true
+					end
+
+					-- a panel can show another player later, so the frame follows the current one; its mask goes with it
+					if material_values.frame ~= frame then
+						material_values.frame = frame
+						material_values.icon_mask = icon_mask
+						icon_widget.dirty = true
+					end
 				end
 				
 				local intensity, saturation = get_ability_material_settings(ability_id, on_cooldown, uses_charges, has_charges_left, max_charges)
